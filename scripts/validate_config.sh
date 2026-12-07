@@ -6,6 +6,6 @@ cd "$repo_root"
 
 for config_file in config/dev.yaml config/test.yaml config/prod.yaml; do
   uv run python -c \
-    'import sys; from src.utils.config_loader import load_config; load_config(sys.argv[1])' \
+    'import sys; from scripts.config_loader import load_config; load_config(sys.argv[1], allow_placeholders=True)' \
     "$config_file"
 done

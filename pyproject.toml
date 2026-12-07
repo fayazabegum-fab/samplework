@@ -4,7 +4,6 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "google-cloud-bigquery>=3.42,<4",
-    "google-cloud-pubsub>=2.39,<3",
     "PyYAML>=6,<7",
 ]
 
@@ -19,7 +18,7 @@ package = false
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-testpaths = ["tests/unit"]
+testpaths = ["tests/unit", "tests/ci"]
 addopts = "-ra"
 markers = [
     "integration: requires a configured non-production GCP project",

@@ -1,19 +1,19 @@
-output "service_account_email" {
-  description = "Identity the runtime must use for ingestion."
-  value       = google_service_account.ingestion.email
+output "pubsub_service_agent_email" {
+  description = "Google-managed Pub/Sub service agent used for BigQuery delivery."
+  value       = google_project_service_identity.pubsub.email
 }
 
 output "topic_ids" {
   description = "Pub/Sub topic IDs keyed by configured pipeline."
   value = {
-    for name, resources in module.pubsub : name => resources.topic_id
+    for name, resources in module.pubsub_topics : name => resources.topic_id
   }
 }
 
 output "subscription_ids" {
-  description = "Pub/Sub subscription IDs keyed by configured pipeline."
+  description = "Native BigQuery subscription IDs keyed by configured pipeline."
   value = {
-    for name, resources in module.pubsub : name => resources.subscription_id
+    for name, resources in module.pubsub_bigquery_subscriptions : name => resources.subscription_id
   }
 }
 

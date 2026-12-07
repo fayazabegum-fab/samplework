@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 import yaml
 
 import scripts.apply_ddl as apply_ddl
-from src.utils.config_loader import AppConfig, PipelineConfig
+from scripts.config_loader import AppConfig, PipelineConfig
 
 
 def _config() -> AppConfig:
@@ -71,13 +72,123 @@ def test_render_ddl_uses_the_configured_table() -> None:
     assert "{{" not in statement
 
 
-def test_render_ddl_keeps_the_raw_bytes_schema_and_ingestion_partition() -> None:
+def test_render_ddl_uses_the_native_bigquery_message_columns() -> None:
     config = _config()
 
     statement = apply_ddl.render_ddl(config, config.pipelines[0])
 
-    assert "payload BYTES NOT NULL" in statement
-    assert "PARTITION BY DATE(ingested_at)" in statement
+    assert "data BYTES NOT NULL" in statement
+    assert "subscription_name STRING" in statement
+    assert "attributes JSON" in statement
+    assert "ingested_at" not in statement
+    assert "{{" not in statement
+
+
+def test_render_ddl_adds_configured_clustering() -> None:
+    config = _config()
+    pipeline = PipelineConfig(
+        name="sample",
+        topic="raw-sample-test",
+        subscription="raw-sample-test-sub",
+        dataset="raw_test",
+        table="sample_messages",
+        schema_ref="sql/tables/raw_message.sql",
+        clustering=("message_id",),
+    )
+
+    statement = apply_ddl.render_ddl(config, pipeline)
+
+    assert "CLUSTER BY `message_id`" in statement
+
+
+def test_render_ddl_omits_metadata_columns_when_disabled() -> None:
+    config = _config()
+    pipeline = PipelineConfig(
+        name="sample",
+        topic="raw-sample-test",
+        subscription="raw-sample-test-sub",
+        dataset="raw_test",
+        table="sample_messages",
+        schema_ref="sql/tables/raw_message.sql",
+        write_metadata=False,
+    )
+
+    statement = apply_ddl.render_ddl(config, pipeline)
+
+    assert "data BYTES NOT NULL" in statement
+    assert "subscription_name" not in statement
+    assert "attributes" not in statement
+    assert "{{" not in statement
+
+
+def test_render_ddl_rejects_raw_table_with_schema_mode() -> None:
+    config = _config()
+    pipeline = PipelineConfig(
+        name="sample",
+        topic="raw-sample-test",
+        subscription="raw-sample-test-sub",
+        dataset="raw_test",
+        table="sample_messages",
+        schema_ref="sql/tables/raw_message.sql",
+        schema_mode="topic",
+    )
+
+    with pytest.raises(ValueError, match="only supports schema_mode"):
+        apply_ddl.render_ddl(config, pipeline)
+
+
+def test_validate_table_requires_metadata_columns_when_enabled() -> None:
+    table = SimpleNamespace(
+        schema=[SimpleNamespace(name="data", field_type="BYTES")],
+        clustering_fields=None,
+    )
+
+    with pytest.raises(ValueError, match="subscription_name must be STRING"):
+        apply_ddl.validate_table(_config(), _config().pipelines[0], table)
+
+
+def test_validate_table_checks_raw_bytes_and_metadata_schema() -> None:
+    table = SimpleNamespace(
+        schema=[
+            SimpleNamespace(name="data", field_type="BYTES"),
+            SimpleNamespace(name="subscription_name", field_type="STRING"),
+            SimpleNamespace(name="message_id", field_type="STRING"),
+            SimpleNamespace(name="publish_time", field_type="TIMESTAMP"),
+            SimpleNamespace(name="attributes", field_type="JSON"),
+        ],
+        clustering_fields=None,
+    )
+
+    apply_ddl.validate_table(_config(), _config().pipelines[0], table)
+
+
+def test_main_check_only_validates_existing_table_without_running_ddl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_path = _write_config(tmp_path / "test.yaml")
+    bigquery_client = Mock()
+    bigquery_client.get_table.return_value = SimpleNamespace(
+        schema=[
+            SimpleNamespace(name="data", field_type="BYTES"),
+            SimpleNamespace(name="subscription_name", field_type="STRING"),
+            SimpleNamespace(name="message_id", field_type="STRING"),
+            SimpleNamespace(name="publish_time", field_type="TIMESTAMP"),
+            SimpleNamespace(name="attributes", field_type="JSON"),
+        ],
+        clustering_fields=None,
+    )
+    monkeypatch.setattr(apply_ddl.bigquery, "Client", Mock(return_value=bigquery_client))
+
+    apply_ddl.main(
+        ["--config", str(config_path), "--pipeline", "sample", "--check-only"]
+    )
+
+    bigquery_client.get_table.assert_called_once_with(
+        "sample-project-123.raw_test.sample_messages"
+    )
+    bigquery_client.query.assert_not_called()
+    bigquery_client.close.assert_called_once_with()
 
 
 def test_main_executes_ddl_for_the_selected_pipeline(

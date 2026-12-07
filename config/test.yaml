@@ -8,3 +8,9 @@ pipelines:
     dataset: raw_test
     table: sample_messages
     schema_ref: sql/tables/raw_message.sql
+    schema_mode: none
+    write_metadata: true
+    drop_unknown_fields: false
+    clustering: []
+    labels: {}
+labels: {}

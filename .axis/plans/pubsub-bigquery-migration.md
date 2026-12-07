@@ -1,183 +1,121 @@
-# Plan: Raw Pub/Sub-to-BigQuery Migration
+# Plan: Native Pub/Sub-to-BigQuery Migration
 
-**Slug:** `pubsub-bigquery-migration` • **Created:** 2026-11-26
-**Source revision:** `151a55bba9545ade491dd505e2d81f6378088e73`
+**Slug:** `pubsub-bigquery-migration` • **Created:** 2026-12-07
+**Source revision:** `e1f7b3d45413fd47c1f1a7cacd9a91a4c7a8a1dc`
+
+## Rationale
+
+- **Problem:** Replace the existing Python StreamingPull and custom BigQuery writer with Google-managed Pub/Sub BigQuery delivery.
+- **Approaches considered:** Use a schema-free native subscription that stores each message as bytes; map a confirmed publisher schema into matching BigQuery columns; or change the publisher contract to fit BigQuery.
+- **Recommendation:** Preserve the publisher contract and begin with native schema-free delivery to a BigQuery `data` BYTES column. Keep SQL DDL authoritative. Add schema-based delivery only when a real publisher contract requires it; do not create speculative templates.
+- **Key tradeoff:** The native path removes custom runtime operations and preserves opaque payloads, but cannot transform incompatible data or provide the worker-generated `ingested_at` field.
+- **Open questions:** Whether to write Pub/Sub metadata, which metadata types to use, whether structured schema mapping is needed, dead-letter policy, monitoring thresholds and notification targets, and approved environment values.
 
 ## Objective
 
-Build a review-ready Python accelerator that reads configured Pub/Sub subscriptions and writes unchanged message payloads and transport metadata to configured BigQuery raw tables. Provision topics, subscriptions, datasets, and least-privilege access through reusable Terraform modules; create tables through version-controlled SQL DDL.
+Replace the custom worker with a configuration-driven Terraform deployment of native Pub/Sub BigQuery subscriptions. Keep environment YAML and SQL DDL, document the staged deployment, and provide tests and CI/CD workflows without creating a runtime, transformation, deduplication, or unverified message schema.
 
 ## Context
 
-- **Observed repository state:** `README.md:1` contains only the `samplework` heading. The root also contains `AGENTS.md`, `axis.json`, `.agents/`, `.axis/`, and `.github/`. No application source, dependency manifest, YAML configuration, Terraform, SQL, scripts, tests, or project documentation are present. `.venv/` and tool caches are local environment artifacts.
-- **Existing-file mapping:** Keep `README.md` at the root and expand it into the project guide. Keep `AGENTS.md`, `axis.json`, `.agents/`, `.axis/`, `.github/`, and `.gitignore` at the root as repository or agent tooling. Do not move local virtual environments or caches. No existing application files need relocation.
-- **Evidence gap:** No HCA project files are present, so its conventions cannot be verified. Use the structure supplied in the request, adapted to the repository root.
-- **Analysis status:** Repository analysis is complete for the available project files. The plan records missing implementation artifacts and separates verified repository facts from decisions that still need owner input.
-- **User-provided constraints:** Handle raw Pub/Sub payloads only. Do not add business transformations or deduplication. Terraform owns topics, subscriptions, datasets, and required IAM. SQL owns BigQuery table creation. Do not apply Terraform, deploy, or merge before explicit approval.
-- **Dependencies:** Actual project IDs, topic and subscription names, dataset and table names, runtime environment, workload profile, and test-project access were not supplied. Configuration examples must use clearly marked placeholders until these are decided.
-
-**Unresolved technical decisions requiring review before implementation:**
-
-1. **Runtime and Python version:** Choose where the long-running consumer will run and which supported Python version to pin. Recommendation: keep the worker runnable as a process and select its production host after its operational constraints are known. The plan does not provision a compute platform.
-2. **BigQuery write API:** Choose between the simpler streaming insert API and the Storage Write API. Recommendation: use streaming inserts for an initial low-volume accelerator, then revisit when expected throughput, latency, and cost are known.
-3. **Raw table contract:** Confirm the proposed envelope: original payload as `BYTES`, Pub/Sub message ID, publish timestamp, attributes, and ingestion timestamp. Confirm whether tables need partitioning or expiration. No source-message schema was found.
-4. **Failure and redelivery policy:** Confirm retry limits and whether a dead-letter topic is required. The baseline acknowledges a message only after BigQuery accepts its row and requests redelivery on write failure. This is at-least-once delivery; a failed acknowledgement can produce duplicate rows. Deduplication remains out of scope.
-5. **GCP environment and Terraform state:** Supply project IDs, region and BigQuery location for DEV, TEST, and PROD, plus the remote state bucket/backend and state ownership. Keep state and real identifiers out of source until approved.
-6. **Runtime identity:** Confirm the target platform and how it attaches a per-environment service account. Recommendation: Terraform creates a dedicated service account with Pub/Sub subscriber access scoped to each subscription and BigQuery write access scoped to each dataset; deployment binds that identity to the chosen runtime.
-7. **DDL execution:** Confirm whether operators should run DDL through a repository script or the `bq` CLI. Recommendation: provide a small script that reads the selected YAML pipeline and executes the checked-in DDL with validated identifiers.
-8. **Integration test access:** Identify a non-production GCP project and credentials for the end-to-end test. Without them, the plan can add gated integration tests but cannot claim a real Pub/Sub-to-BigQuery test passed.
+- **Observed repository state:** `src/main.py`, `src/pubsub/`, and `src/bigquery/` implement the worker; `infrastructure/modules/pubsub/main.tf` creates a pull subscription; the Terraform root creates a worker service account and worker IAM. `config/dev.yaml`, `config/test.yaml`, and `config/prod.yaml` are present. There is no `pipeline.yaml`, `config/templates/`, JSON/Avro/Protobuf schema template, monitoring module, `cloudbuild.yaml`, or GitHub Actions workflow.
+- **Observed incompatibility:** The current DDL defines `payload`, message metadata, and `ingested_at`. A schema-free BigQuery subscription writes message bytes to a `data` column; with `write_metadata`, it writes documented Pub/Sub metadata columns. The DDL must match the selected subscription settings. Pub/Sub does not supply the worker's `ingested_at`.
+- **Google Cloud constraints:** A BigQuery subscription requires an existing destination table and compatible schema. Without topic/table schema mode, the table needs `data` with type `BYTES`, `STRING`, or `JSON`. Topic-schema and table-schema modes are mutually exclusive. `drop_unknown_fields` applies only with a schema mode. BigQuery subscriptions provide at-least-once delivery, so duplicates remain possible.
+- **User-provided constraints:** Keep the existing publisher contract; use SQL DDL as the authoritative table definition; preserve dev/test/prod YAML where useful; do not invent project IDs, resource names, message schemas, or JSON/Avro/Protobuf templates. Do not apply Terraform or deploy without explicit approval.
+- **Dependencies and evidence gaps:** The publisher's actual format and schema, environment project IDs and locations, metadata requirements, dead-letter policy, alert thresholds, and CI identity settings are unconfirmed. These block schema-mode configuration and real GCP integration claims, not a schema-free raw-bytes design. `.axis/playbooks/` and `.axis/context/refs/prose-style.md` are absent; `axis sync` was not run because AXIS-managed files are already modified and planning is restricted to `.axis/plans/`.
 
 ## Approach
 
-**Chosen:** Add one root-level deployable using the Python Google Cloud clients and YAML configuration. Each environment file is the shared source for project, region, pipeline subscription, topic, dataset, table, and DDL reference. The application uses the high-level Pub/Sub StreamingPull client, writes the payload bytes and configured metadata to BigQuery, then acknowledges only successful writes. Terraform reads the same configuration to compose reusable Pub/Sub and dataset modules and creates narrowly scoped IAM grants. A SQL DDL template and a small runner create configured tables; Terraform does not create tables.
+**Chosen:** Keep `config/dev.yaml`, `config/test.yaml`, and `config/prod.yaml` as the environment inputs and continue loading them in Terraform with `yamldecode(file(...))`. Use schema-free delivery to a BigQuery `data` BYTES column as the recommended baseline, pending confirmation. Make metadata, schema selection, field dropping, clustering, labels, optional dead-letter settings, and monitoring thresholds explicit configuration only where their values and table shape are confirmed. Split reusable Pub/Sub topic and subscription module instances so the foundation stage can create topics and datasets before SQL DDL runs. A later full Terraform apply grants the Pub/Sub service agent table-scoped BigQuery access and creates the subscription after a table-existence check, with an explicit IAM dependency. The BigQuery module owns datasets; Terraform grants the required service-agent IAM.
 
-The target layout keeps the deployable visible at the repository root and avoids an extra `pubsub-bigquery-accelerator/` wrapper. This matches the repository structure guidance and the user-provided folder organization. Python, PyYAML, the Google Cloud Pub/Sub and BigQuery clients, pytest, and a lockfile-based package workflow form the initial toolchain. The runtime version and BigQuery write API remain review decisions.
+**Alternative considered:** Use topic schema or table schema to map message fields into columns. This is appropriate only if the publisher's real format and schema are supplied and the DDL is proven compatible. Changing the publisher contract is rejected because the user asked to preserve it. Terraform-managed tables could support a single Terraform apply, but SQL DDL remains authoritative.
 
-**Alternative considered:** Use a managed Pub/Sub-to-BigQuery Dataflow template. It reduces custom consumer code, but the repository currently has no application to extend, and the requested modular Python consumer, configuration loader, and writer would be left unimplemented. Reconsider it if the required throughput or operational scale makes a custom worker unsuitable.
+**Reasoning:** Google documents schema-free BigQuery delivery as writing message bytes to `data`, which fits raw ingestion without assuming the publisher format. It also documents required metadata columns and schema compatibility rules, so configuration and DDL can be checked against the selected native settings. Explicitly separating table creation from subscription creation prevents Terraform from creating a subscription before the DDL table and IAM are ready.
 
-**Reasoning:** The repository contains no existing ingestion implementation or stack to preserve. The proposed Python layout comes from the request. Keeping payload bytes opaque avoids inventing a source schema, while a shared configuration avoids duplicating resource names between application and Terraform.
+**Left unbuilt:** `pipeline.yaml`, format-specific templates, publisher schema resources, producer changes, custom processing, dead-letter resources unless approved, and any default monitoring thresholds or notification destinations. Add schema-specific configuration only when the actual publisher contract establishes a need.
 
-**Left unbuilt:** Transformations, enrichment, deduplication, replay tooling, automatic deployment, and dead-letter resources. Add any of these only after their behavior and operational requirements are approved. Retry and dead-letter policy remains an open decision; the initial plan does not provision extra messaging resources.
-
-Target structure:
+**Repository mapping:**
 
 ```text
-README.md
 config/
   dev.yaml
   test.yaml
   prod.yaml
-src/
-  main.py
-  pubsub/pubsub_consumer.py
-  bigquery/bigquery_writer.py
-  utils/config_loader.py
+  # No templates until a real format/schema is confirmed.
 infrastructure/
   terraform/
-    providers.tf
-    versions.tf
-    variables.tf
-    main.tf
-    outputs.tf
-    terraform.tfvars.example
   modules/
     pubsub/
+      topics/
+      bigquery_subscription/
     bigquery/
+    monitoring/
 sql/
-  tables/raw_message.sql
-tests/
-  unit/
-  integration/
+  tables/
+  # No schema fixtures until a real schema is confirmed.
 scripts/
-  validate_config.sh
-  deploy_infrastructure.sh
-  apply_ddl.py
+tests/
 docs/
-  architecture.md
-  setup_guide.md
-  deployment_guide.md
-pyproject.toml
-uv.lock
-.python-version
+.github/
+  workflows/
+cloudbuild.yaml
 ```
+
+- **Modify:** Existing environment YAML, Terraform root and Pub/Sub/BigQuery modules, DDL and DDL runner, shared validation/deployment scripts, README, architecture diagram and architecture documentation, and tests.
+- **Create:** Pub/Sub topic/subscription submodules; monitoring module; `scripts/config_loader.py` for the DDL and validation commands; Cloud Build and GitHub workflow files; configuration, deployment, and troubleshooting documentation; focused tests for native subscription configuration, Terraform dependencies, schema/DDL compatibility, and workflow validation.
+- **Remove after reference checks:** The worker entry point, Pub/Sub consumer, BigQuery writer, worker-only tests and integration test, obsolete worker IAM, worker launch documentation, and Pub/Sub client dependency. Keep the DDL runner, SQL, environment configuration, useful validation scripts, and agent/tooling files.
 
 ## Steps
 
-1. `[new file: pyproject.toml]`, `[new file: uv.lock]`, `[new file: .python-version]` **Initialize:** Declare the Python package, runtime pin, production and test dependencies, and reproducible tooling; verify dependency installation, linting, and test commands.
-2. `[new file: config/dev.yaml]`, `[new file: config/test.yaml]`, `[new file: config/prod.yaml]` **Configure:** Define one validated configuration shape for environment, project, region, pipeline resource names, and DDL reference; add configuration tests for missing fields, invalid identifiers, and multiple pipelines.
-3. `[new file: src/utils/config_loader.py]` **Configure:** Load and validate the selected YAML at startup, fail clearly on invalid or placeholder values, and return typed configuration; test valid profiles and invalid configuration.
-4. `[new file: src/pubsub/pubsub_consumer.py]`, `[new file: src/bigquery/bigquery_writer.py]` **Implement ingestion:** Add the pull callback and raw BigQuery writer behind small client boundaries; test byte preservation, metadata mapping, success acknowledgement, and write-failure redelivery.
-5. `[new file: src/main.py]` **Implement ingestion:** Wire configuration, Pub/Sub, and BigQuery clients at the process entry point without environment-name branches; test that configured subscriptions and tables are selected.
-6. `[new file: infrastructure/terraform/providers.tf]`, `[new file: infrastructure/terraform/versions.tf]`, `[new file: infrastructure/terraform/variables.tf]`, `[new file: infrastructure/terraform/main.tf]`, `[new file: infrastructure/terraform/outputs.tf]`, `[new file: infrastructure/terraform/terraform.tfvars.example]` **Implement infrastructure:** Read the selected environment YAML, compose the modules, provision the application identity and scoped IAM, and expose resource names and IDs; verify formatting, initialization, validation, and plans where credentials and state access permit.
-7. `[new file: infrastructure/modules/pubsub/main.tf]`, `[new file: infrastructure/modules/pubsub/variables.tf]`, `[new file: infrastructure/modules/pubsub/outputs.tf]` **Implement infrastructure:** Add reusable topic and subscription resources with explicit dependency wiring and configurable names; validate module inputs and outputs with Terraform.
-8. `[new file: infrastructure/modules/bigquery/main.tf]`, `[new file: infrastructure/modules/bigquery/variables.tf]`, `[new file: infrastructure/modules/bigquery/outputs.tf]` **Implement infrastructure:** Add a reusable dataset module with configurable project and location; validate it with Terraform. Keep table resources out of Terraform.
-9. `[new file: sql/tables/raw_message.sql]`, `[new file: scripts/apply_ddl.py]` **Implement DDL:** Define the raw envelope table and execute its DDL for the configured project, dataset, and table; validate identifier handling and the declared BigQuery schema without applying DDL to production.
-10. `[new file: scripts/validate_config.sh]`, `[new file: scripts/deploy_infrastructure.sh]` **Validate locally:** Add repeatable configuration validation and Terraform preflight/plan commands. Keep `apply` as a separately documented, human-approved command; tests must confirm the preflight script does not invoke it.
-11. `[new file: tests/unit/test_config_loader.py]`, `[new file: tests/unit/test_ingestion.py]`, `[new file: tests/integration/test_pubsub_bigquery.py]` **Test:** Add unit coverage for configuration, byte-preserving row construction, acknowledgements, failures, and resource selection, plus opt-in integration coverage against an approved non-production GCP project; report cloud tests as unverified when credentials or access are unavailable.
-12. `[README.md:1]`, `[new file: docs/architecture.md]` **Document:** Record purpose, strict raw-only scope, architecture, project layout, configuration, local execution, tests, and the Pub/Sub-to-BigQuery data path; check links and commands against the implementation.
-13. `[new file: docs/setup_guide.md]`, `[new file: docs/deployment_guide.md]` **Review and prepare for deployment:** Document prerequisites, Terraform init/fmt/validate/plan/apply, DDL execution, runtime identity, deployment prerequisites, and rollback steps. Complete the independent code review, provide its summary with the handoff, and include a deployment readiness checklist. Mark `apply`, deployment, and merge as approval-gated; record actual validation results and remaining decisions.
+1. `[config/dev.yaml:1-10]`, `[config/test.yaml:1-10]`, `[config/prod.yaml:1-10]`, `[infrastructure/terraform/variables.tf:1-13]`, `[infrastructure/terraform/main.tf:1-76]` Update configuration validation and Terraform's YAML mapping for the native subscription. Retain the current environment files; validate resource identifiers and native schema-mode combinations; do not add `config/templates/` or format-specific examples. Add tests for valid raw mode, missing/invalid values, unsupported settings, and conflicting schema modes.
+2. `[infrastructure/modules/pubsub/main.tf:1-14]`, `[infrastructure/modules/pubsub/variables.tf:1-30]`, `[infrastructure/modules/pubsub/outputs.tf:1-19]`, `[infrastructure/modules/bigquery/main.tf:1-8]`, `[infrastructure/terraform/main.tf:1-76]`, `[new file: infrastructure/modules/pubsub/topics/main.tf]`, `[new file: infrastructure/modules/pubsub/bigquery_subscription/main.tf]` Split the topic and native-subscription module instances into `module.pubsub_topics` and `module.pubsub_bigquery_subscriptions` so the foundation stage can target topics and datasets without creating the subscription. Replace the pull subscription with `bigquery_config`, expose topic/subscription outputs, and support confirmed native options such as metadata, schema selection, unknown-field handling, labels, and optional dead-letter policy. Remove worker service-account and subscriber grants. Add Pub/Sub service-agent identity discovery and least-privilege BigQuery IAM scoped to the destination table where supported; make the subscription depend on the IAM grant. Create `infrastructure/modules/monitoring/` with required metric, threshold, and notification inputs; keep environment values unset until confirmed.
+3. `[sql/tables/raw_message.sql:1-11]`, `[scripts/apply_ddl.py:1-57]`, `[tests/unit/test_apply_ddl.py:1-127]` Retain SQL as the table-definition source and update its fields to match the selected native subscription mode. For schema-free mode, use the documented `data` field and include metadata fields only when `write_metadata` is enabled; remove worker-derived ingestion time unless the publisher contract supplies it. Test rendered DDL and field/type compatibility without inventing publisher fields.
+4. `[scripts/deploy_infrastructure.sh:1-30]`, `[scripts/validate_config.sh:1-11]`, `[tests/unit/test_deploy_script.py:1-34]` Implement the reviewed deployment order: a foundation apply targets `module.pubsub_topics` and `module.bigquery`; the DDL runner creates the destination table; a table-existence preflight runs; then a full Terraform apply creates the service-agent IAM and `module.pubsub_bigquery_subscriptions`, with the subscription depending on IAM. Use targeting only for this documented foundation stage, keep Terraform provisioners out of the design, make apply explicitly approval-gated, and test that shared scripts execute these stages in order without an implicit production apply.
+5. `[new file: cloudbuild.yaml]`, `[new file: .github/workflows/terraform-ci.yml]`, `[new file: .github/workflows/deploy.yml]` Add Cloud Build validation/plan/deploy and GitHub PR-plan/manual-deploy workflows. Both call the same validation and deployment scripts; GitHub uses Workload Identity Federation and a protected production environment. Configure Cloud Build production approval on its trigger, since approval is a trigger setting. Validate both workflow formats and assert they invoke the shared scripts rather than duplicate infrastructure logic.
+6. `[src/main.py:1-80]`, `[src/pubsub/pubsub_consumer.py:1-35]`, `[src/bigquery/bigquery_writer.py:1-60]`, `[src/utils/config_loader.py:1-201]`, `[tests/unit/test_config_loader.py:1-116]`, `[tests/unit/test_ingestion.py:1-122]`, `[tests/unit/test_main.py:1-145]`, `[tests/integration/test_pubsub_bigquery.py:1-91]`, `[pyproject.toml:1-33]` Replace worker-behavior tests with native configuration, schema/DDL, Terraform dependency/IAM/subscription, staged deployment, and CI workflow tests. Move the shared configuration loader to `scripts/config_loader.py` and update DDL/test imports. Add a gated native Pub/Sub-to-BigQuery integration test for an approved non-production project. Search all repository references before removing the worker modules, `src/`, worker tests, and the Pub/Sub client dependency; update or remove obsolete commands and files only after their callers are handled. Preserve dependencies needed by the DDL runner and test suite.
+7. `[README.md:1-97]`, `[docs/architecture.md:1-45]`, `[docs/deployment_guide.md:1-81]`, `[docs/setup_guide.md:1-54]`, `[.axis/diagrams/pubsub-bigquery-ingestion.mmd:1]`, `[.axis/diagrams/pubsub-bigquery-ingestion.drawio:1]` Document the managed delivery path, supported configuration modes, IAM, DDL ownership, monitoring, failure behavior, CI/CD, and staged deployment. Update both diagram formats to remove the worker and show the topic, native BigQuery subscription, raw table, DDL, Terraform, and IAM ordering. Add `docs/configuration.md` and `docs/troubleshooting.md`; rename or replace the deployment guide as `docs/deployment.md`, and remove setup/worker instructions after checking links.
+8. `[new file: infrastructure/terraform/tests/native_subscription.tftest.hcl]`, `[new file: tests/ci/test_workflows.py]`, `[infrastructure/terraform/versions.tf:1-12]` Run `uv run pytest`, Terraform fmt/validate and a plan where tooling, credentials, and state are available. Add Terraform mocked tests for resource settings and IAM/dependency edges; validate YAML and CI workflow structure. Report GCP integration as UNVERIFIED unless actually run in an approved non-production project.
 
 ## Acceptance criteria
 
-- [ ] Adding a configured pipeline selects its Pub/Sub subscription, BigQuery dataset, table, and DDL reference without changing application logic.
-- [ ] The worker writes the original Pub/Sub payload bytes unchanged and stores only agreed transport metadata; it performs no business transformation or deduplication.
-- [ ] The worker acknowledges only after a successful BigQuery write and reports failures with enough context to diagnose the affected configured pipeline.
-- [ ] Terraform modules provision configured topics, subscriptions, datasets, and least-privilege application access; Terraform does not provision BigQuery tables.
-- [ ] Version-controlled DDL creates the raw table schema and can be run for the selected environment.
-- [ ] Unit tests cover configuration selection, byte preservation, success acknowledgement, and failed-write redelivery. GCP integration results are reported only when actually run.
-- [ ] Documentation includes the project structure, prerequisites, configuration, local run and test steps, Terraform commands, DDL execution, and deployment prerequisites.
-- [ ] The handoff lists files created, moved, or updated; records actual check results; identifies unresolved decisions; and includes a deployment readiness checklist.
-- [ ] No Terraform apply, deployment, merge, transformation, or deduplication occurs without separate scope approval.
-- [ ] All existing tests still pass.
+- [ ] Terraform creates configured Pub/Sub topics, BigQuery datasets, native BigQuery subscriptions, and required service-agent IAM without a Python consumer, Cloud Run, Dataflow, or continuously running compute.
+- [ ] Terraform continues to load environment YAML with `yamldecode()` and validates required settings and identifiers without hardcoded project-specific values.
+- [ ] The DDL-created table matches the selected native subscription settings. Schema-free raw mode writes bytes to `data`; metadata fields and schema-specific options are enabled only with a matching table definition.
+- [ ] The deployment procedure creates the topic and dataset, runs DDL, verifies the table and IAM, then creates the subscription. No Terraform provisioner executes SQL.
+- [ ] Existing publisher contracts are preserved. No missing format templates, publisher schemas, transformations, or deduplication are assumed or introduced.
+- [ ] Cloud Build and GitHub Actions both validate and deploy through the same scripts; production deployment requires explicit approval, and GitHub authentication uses Workload Identity Federation.
+- [ ] Tests cover configuration, native resource settings and dependencies, IAM scope, DDL/schema compatibility, deployment ordering, and workflow validation. GCP results are reported only if actually executed in an approved project.
+- [ ] README, architecture diagram, architecture/configuration/deployment/troubleshooting docs, and repository structure describe the native subscription design.
+- [ ] All existing tests still pass after obsolete worker tests and references are removed or replaced.
 
 ## Risks & rollback
 
-- **Risk:** A write can succeed while the acknowledgement fails, causing redelivery and duplicate rows. **Mitigation:** State at-least-once delivery in the table and operational documentation; keep deduplication out of scope unless separately approved.
-- **Risk:** Invalid or incomplete environment values can create resources in the wrong project. **Mitigation:** Validate configuration at startup and before Terraform planning; require explicit project and environment values.
-- **Risk:** Terraform state backend and GCP access are not specified. **Mitigation:** Treat init/plan as blocked until approved environment values and backend are supplied; never store state in Git.
-- **Risk:** The chosen write API may not meet the eventual throughput or cost target. **Mitigation:** Record expected message rate, payload size, latency, and budget before finalizing the writer.
-- **Rollback:** Revert the application and configuration changes as a reviewed source change. Keep Terraform resource deletion out of rollback automation; any resource destroy requires a separate reviewed plan and explicit approval.
+- **Risk:** A schema-mode mismatch or invalid message can cause delivery failures and backlog growth. → **Mitigation:** Start with schema-free raw bytes; validate any later schema mode against the actual publisher contract and DDL before creating the subscription. Configure a dead-letter topic only after retry and ownership decisions are approved.
+- **Risk:** Native subscriptions are at-least-once and can write duplicates. → **Mitigation:** Document duplicate delivery; deduplication remains out of scope.
+- **Risk:** Metadata columns or `drop_unknown_fields` do not match the selected schema mode. → **Mitigation:** Validate option combinations and table fields; reject `drop_unknown_fields` when no schema mode is selected.
+- **Risk:** The Pub/Sub service agent is missing or lacks BigQuery access when the subscription is created. → **Mitigation:** Provision/resolve the service identity, grant the narrowest supported table-level role, and enforce IAM-before-subscription dependencies.
+- **Risk:** SQL DDL and Terraform-managed IAM span deployment stages. → **Mitigation:** Make the sequence explicit in the shared deployment script, check table existence before subscription creation, and keep production apply approval-gated.
+- **Risk:** Monitoring thresholds, notification destinations, project IDs, and WIF bindings are unknown. → **Mitigation:** Keep them as required owner inputs; do not substitute sample values or report unrun integration checks as successful.
+- **Rollback:** Disable or remove the native subscription only through a separately reviewed Terraform plan. Keep topics and datasets by default; any resource deletion requires explicit approval. Roll back workflow and documentation changes as a reviewed source change.
 
 ## Out of scope
 
-- Payload parsing, normalization, enrichment, business rules, and deduplication.
-- Terraform-managed BigQuery tables.
-- Terraform apply, production deployment, and branch merge.
-- Dataflow, replay/backfill tooling, and dead-letter resources unless approved after the open decisions are resolved.
+- Python ingestion runtime, Cloud Run, Dataflow, continuous compute, payload transformation, enrichment, and deduplication.
+- Producer contract changes or unverified JSON, Avro, or Protobuf schemas/templates.
+- Terraform-managed BigQuery tables as the default; SQL DDL remains authoritative.
+- Real GCP apply, production deployment, merge, or claims of integration success without approved execution.
 
 ## References
 
-- `AGENTS.md` — repository workflow and local conventions.
-- `.axis/playbooks/core-repository.md` — repository layout and ownership guidance.
-- `.axis/playbooks/core-coding-standards.md` — module boundaries, configuration validation, and error handling.
-- `.axis/playbooks/core-documentation.md` — README and operational documentation guidance.
-- `.axis/playbooks/app-backend.md` — startup configuration and service structure.
-- `.axis/playbooks/app-streaming.md` — message acknowledgement and failure handling guidance; project scope excludes deduplication and unapproved DLQ resources.
-- `.axis/playbooks/app-testing.md` — unit and integration test boundaries.
-- `.axis/playbooks/data-pipelines.md` — immutable raw data guidance; its deduplication guidance is excluded by the explicit project scope.
-- `.axis/playbooks/cloud-iam.md` — workload identity and least privilege.
-- `.axis/playbooks/cloud-iac.md` — Terraform module and state guidance.
-- Google Cloud Pub/Sub pull subscriptions: https://cloud.google.com/pubsub/docs/pull
-- BigQuery streaming inserts: https://cloud.google.com/bigquery/docs/samples/bigquery-table-insert-rows
+- `AGENTS.md` — repository test command and project conventions.
+- `.axis/context/INDEX.md` — available repository context; playbooks and prose-style reference were not present in this checkout.
+- [Pub/Sub BigQuery subscriptions](https://cloud.google.com/pubsub/docs/bigquery) — delivery, schema compatibility, and at-least-once behavior.
+- [Create a BigQuery subscription](https://cloud.google.com/pubsub/docs/create-bigquery-subscription) — table requirements, metadata fields, IAM, and subscription options.
+- [Terraform `google_pubsub_subscription`](https://registry.terraform.io/providers/hashicorp/google/latest/docs/resources/pubsub_subscription) — provider resource configuration.
 
 ---
 
-## Execution log — 2026-11-26 09:56
+## Execution log — 2026-12-07 06:44 UTC
 
-**Blocked at step 1:** `AGENTS.md` has no `## Test` command, and the executor must not guess one.
-**State on exit:** No implementation files changed. The plan records this blocker; the backlog marks execution active.
-**Suggested next:** Add the project test command to `AGENTS.md` and resolve the plan's open technical decisions before retrying `/axis-code pubsub-bigquery-migration`.
-
-## Execution log — 2026-11-26 10:02
-
-**Decisions for this implementation:** Pin Python 3.12 and use a long-running process with Google Application Default Credentials; provision no compute runtime. Use BigQuery streaming inserts with no insert IDs. Store the Pub/Sub payload as `BYTES`, along with message ID, publish time, attributes, and ingestion time. Partition by ingestion date and set no expiration. Acknowledge only successful writes and nack failed writes; add no dead-letter resource or deduplication.
-**Environment inputs:** Keep project IDs and locations as placeholders until supplied. Use a GCS Terraform backend with the bucket and per-environment prefix supplied to `terraform init`. Gate real GCP integration tests on an explicitly selected non-production project and ADC.
-**State on entry:** The project test command is `uv run pytest`. Terraform is not installed in the current environment.
-
----
-
-## Execution log — 2026-11-26 10:11
-
-**Blocked at step 1:** `uv run ruff check .` reports 11 lint violations. The required `uv run pytest` passed all 12 tests.
-**State on exit:** Implementation and documentation changes remain unstaged. Terraform is unavailable, and format, shell, infrastructure validation, and independent review remain unverified. No Terraform apply, deployment, or merge occurred.
-**Suggested next:** Resolve the Ruff findings, rerun validation, then complete Terraform checks and independent review before staging.
-
----
-
-## Execution log — 2026-11-26 10:13
-
-**Blocked during diff review:** `git diff --check` failed with `.axis/plans/pubsub-bigquery-migration.md:3: trailing whitespace.`
-**Checks completed:** `uv run pytest` passed all 12 tests. `uv run ruff check .` passed. `uv run ruff format --check .` reported 43 files already formatted. `bash -n scripts/validate_config.sh scripts/deploy_infrastructure.sh` passed. Terraform checks were skipped because Terraform is not installed.
-**State on exit:** Ruff auto-fix reported 18 fixes, although the preceding lint output listed 11 findings; the subsequent lint check passed. Python and documentation changes remain in the worktree. The Git diff review stopped at the whitespace failure. No Terraform apply, deployment, or merge occurred.
-**Suggested next:** Remove the reported trailing whitespace, rerun `git diff --check`, then finish reviewing the full diff and Terraform checks when available.
-
----
-
-## Final review — 2026-11-26 10:17
-
-**Diff review:** Reviewed all 42 modified or new paths. No files outside the migration deliverables were found. `git diff --check` passes after removing the trailing whitespace on line 3.
-**README accuracy:** The documented commands and raw-only scope match the application, Terraform, DDL, and test entry points. All environment profiles parse as YAML and use explicit project ID placeholders.
-**Security finding:** No credential or private-key material matched the repository scan. `infrastructure/terraform/main.tf:61` grants dataset-level `roles/bigquery.dataEditor`, which is broader than write-only ingestion access. Review a narrower custom role or table-level grant before production.
-**Validation limits:** Terraform format and validation remain skipped because Terraform is unavailable. The GCP integration test remains unrun because no non-production project or credentials were supplied.
-**Remaining decisions:** Select the production runtime and identity attachment, provide environment project IDs, BigQuery locations and the remote-state bucket, supply non-production integration resources and credentials, confirm expected throughput and cost, and review retry limits for poison messages. Independent review and the BigQuery IAM scope also remain open.
-**State on exit:** No Terraform apply, deployment, merge, or commit occurred.
+**Blocked at step 8:** Ruff reports four E501 line-length errors in `scripts/apply_ddl.py` and `scripts/config_loader.py`.
+**State on exit:** Implementation changes remain unstaged; the required `uv run pytest` command has not run.
+**Suggested next:** Fix the four lint errors, then run `uv run pytest` and stage the reviewed implementation paths.

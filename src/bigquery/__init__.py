@@ -1,1 +1,0 @@
-"""BigQuery raw-message writing."""

@@ -1,98 +1,93 @@
-# Pub/Sub-to-BigQuery Raw Ingestion Accelerator
+# Pub/Sub-to-BigQuery Native Subscription Accelerator
 
-## Objective
-
-Read configured Google Cloud Pub/Sub subscriptions and write each original message payload and transport metadata to a configured BigQuery raw table.
-
-## Scope
-
-The application preserves Pub/Sub payload bytes and does not parse, enrich, transform, or deduplicate them. Terraform creates Pub/Sub topics, subscriptions, BigQuery datasets, and the ingestion service account. SQL DDL creates BigQuery tables. Terraform apply, deployment, and branch merge require separate approval.
-
-Delivery is at least once. The application acknowledges a message only after BigQuery accepts the row. A failed write is nacked for Pub/Sub redelivery, so a failed acknowledgement can produce duplicate rows.
+This repository provisions Google-managed Pub/Sub BigQuery subscriptions that deliver raw messages to BigQuery. It contains no consumer process, Cloud Run service, Dataflow job, transformation, enrichment, or deduplication.
 
 ## Architecture
 
-The Python worker uses Pub/Sub StreamingPull and BigQuery streaming inserts. It stores payload bytes in a `BYTES` column with the message ID, publish time, attributes, and ingestion time. See [the architecture guide](docs/architecture.md).
+```text
+Publisher -> Pub/Sub topic -> BigQuery subscription -> BigQuery raw table
+```
+
+The default schema-free profile stores the message bytes in `data BYTES` and Pub/Sub metadata in separate columns. Delivery is at least once, so duplicate rows are possible. See [the architecture guide](docs/architecture.md).
 
 ## Repository structure
 
 ```text
-config/                 DEV, TEST, and PROD pipeline configuration
-src/                    Python consumer, BigQuery writer, and config loader
+config/                 Environment YAML configuration
 infrastructure/         Terraform root and reusable modules
-sql/                    BigQuery table DDL
-tests/                  Unit and opt-in GCP integration tests
-scripts/                Config, infrastructure, and DDL commands
-docs/                   Architecture, setup, and deployment guides
+sql/tables/             Version-controlled BigQuery DDL
+scripts/                Configuration, DDL, and deployment commands
+tests/                  Unit, CI-structure, and opt-in GCP integration tests
+docs/                   Architecture, configuration, deployment, and troubleshooting
+.github/workflows/      GitHub Actions validation and deployment
+cloudbuild.yaml         Cloud Build validation and deployment
 ```
 
-## Prerequisites
+## Requirements
 
 - Python 3.12 and `uv`
 - Terraform 1.10 or later
-- Google Cloud CLI for local Application Default Credentials
-- Approved GCP project IDs, region, GCS Terraform state bucket, and required API permissions
+- Google Cloud CLI and Application Default Credentials for local GCP access
+- Approved project IDs, resource names, regions, state bucket, and CI identities
 
-## Configuration
+The environment files retain placeholder project IDs. Replace them only with approved values before planning or deploying. The repository does not supply JSON, Avro, or Protobuf schemas because the publisher contract has not been provided.
 
-Edit `config/dev.yaml`, `config/test.yaml`, or `config/prod.yaml`. Replace each project ID placeholder before running the application or validating a profile. Add pipelines by adding an entry with a unique name, topic, subscription, dataset and table, plus a schema reference.
+## Validate and test
 
-Install the locked dependencies with `uv sync`. Validate all environment files after replacing placeholders:
-
-```bash
-bash scripts/validate_config.sh
-```
-
-## Terraform
-
-The Terraform root reads the selected YAML file. For a syntax and module preflight that does not use a remote backend:
+Install the locked Python dependencies:
 
 ```bash
-bash scripts/deploy_infrastructure.sh dev
+uv sync --frozen
 ```
 
-For an environment plan, provide its GCS state bucket and existing GCP credentials:
+Run configuration, Terraform-format, Terraform-validation, workflow, and unit checks:
 
 ```bash
-TF_STATE_BUCKET=<approved-state-bucket> RUN_TERRAFORM_PLAN=1 \
-  bash scripts/deploy_infrastructure.sh dev
+bash scripts/deploy_infrastructure.sh dev validate
+uv run pytest
 ```
 
-The [deployment guide](docs/deployment_guide.md) covers `terraform init`, `fmt`, `validate`, `plan`, and the separately approved `apply` command.
+`terraform validate` requires Terraform to be installed. Terraform plan and apply also require the selected environment's approved GCS state bucket and credentials.
 
-## BigQuery DDL
+## Deploy
 
-After the dataset exists, create a configured table with:
+The deployment script supports `validate`, `plan`, and approval-gated `deploy` phases. It applies the infrastructure in this order:
+
+1. Create topics and BigQuery datasets.
+2. Execute the checked-in table DDL.
+3. Check that the destination table matches the selected raw-message settings.
+4. Grant table-scoped Pub/Sub service-agent IAM and create the native subscription.
+
+Run a plan with the approved backend:
 
 ```bash
-uv run python -m scripts.apply_ddl --config config/dev.yaml --pipeline sample
+TF_STATE_BUCKET=<approved-state-bucket> \
+  bash scripts/deploy_infrastructure.sh dev plan
 ```
 
-The script runs the checked-in DDL in `sql/tables/raw_message.sql`. DDL execution writes to GCP and requires the configured project and dataset permissions.
-
-## Run and test
-
-Start one configured pipeline:
+Run deployment only after approval:
 
 ```bash
-uv run python -m src.main --config config/dev.yaml --pipeline sample
+TF_STATE_BUCKET=<approved-state-bucket> TF_APPLY_APPROVED=1 \
+  bash scripts/deploy_infrastructure.sh dev deploy
 ```
 
-Run unit tests with `uv run pytest`. The GCP integration test publishes a test message and verifies its arrival in the configured test table. It requires an approved non-production project and Application Default Credentials:
+The deploy command changes GCP resources and executes DDL. It must run only after an authorized reviewer approves the deployment. See [deployment](docs/deployment.md).
+
+## CI/CD
+
+Cloud Build and GitHub Actions call the same validation and deployment script. Cloud Build production approval is configured on the build trigger. GitHub Actions uses Workload Identity Federation and a protected deployment environment. See [deployment](docs/deployment.md) for the required external identity and approval settings.
+
+## Native delivery integration test
+
+The opt-in integration test publishes a uniquely identified message to the configured test topic and waits for the native subscription to write it to BigQuery. It requires `gcloud`, an approved non-production test project, and explicit opt-in:
 
 ```bash
 RUN_GCP_INTEGRATION_TESTS=1 \
 PUBSUB_BQ_TEST_CONFIG=config/test.yaml \
 PUBSUB_BQ_TEST_PIPELINE=sample \
+PUBSUB_BQ_TEST_PROJECT_ID=<approved-non-production-project-id> \
 uv run pytest tests/integration/test_pubsub_bigquery.py
 ```
 
-## Deployment prerequisites
-
-Replace all placeholders, confirm the project, region, state bucket, and runtime identity, enable the Pub/Sub, BigQuery, and IAM APIs, and run a reviewed Terraform plan. Create tables from DDL after the datasets exist. Attach the output service account to the approved runtime. Review, approve, and execute any `terraform apply` or deployment separately.
-
-See the [setup guide](docs/setup_guide.md) and [deployment guide](docs/deployment_guide.md) for the full procedures.
-
-## Contributing
-
-Run `uv run pytest` before requesting review. Keep environment-specific project and state values out of committed configuration. Do not run Terraform apply, deploy, or merge without explicit approval.
+No GCP integration result is claimed unless this test is run against an approved project.

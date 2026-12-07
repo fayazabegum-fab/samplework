@@ -1,0 +1,56 @@
+substitutions:
+  _ENVIRONMENT: dev
+  _TF_STATE_BUCKET: ""
+
+steps:
+  - id: install-tooling
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        apt-get update
+        apt-get install -y --no-install-recommends curl unzip
+        mkdir -p /workspace/bin
+        curl -fsSLo /tmp/terraform.zip https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip
+        unzip -q /tmp/terraform.zip -d /workspace/bin
+        pip install uv==0.13.9
+        uv sync --frozen
+    env:
+      - PATH=/workspace/bin:/usr/local/bin:/usr/bin
+  - id: unit-tests
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - pip install uv==0.13.9 && uv run pytest
+  - id: validate
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" validate
+    env:
+      - PATH=/workspace/bin:/usr/local/bin:/usr/bin
+  - id: terraform-plan
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" plan
+    env:
+      - PATH=/workspace/bin:/usr/local/bin:/usr/bin
+      - TF_STATE_BUCKET=${_TF_STATE_BUCKET}
+  - id: approved-deploy
+    name: python:3.12-slim
+    entrypoint: bash
+    args:
+      - -c
+      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" deploy
+    env:
+      - PATH=/workspace/bin:/usr/local/bin:/usr/bin
+      - TF_STATE_BUCKET=${_TF_STATE_BUCKET}
+      - TF_APPLY_APPROVED=1
+
+options:
+  logging: CLOUD_LOGGING_ONLY

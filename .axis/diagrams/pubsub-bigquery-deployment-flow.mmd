@@ -1,0 +1,26 @@
+%% source-revision: 437bc1a
+flowchart LR
+  subgraph build["CLOUD BUILD - VALIDATION AND DEPLOYMENT"]
+    install["Install Terraform and Python dependencies"] --> tests["Run Ruff and pytest"]
+    tests --> validate["Validate configuration; Terraform fmt, init, validate"]
+    validate --> module_test["Initialize, validate, and test subscription module"]
+    module_test --> preflight{"Deployment preflight requires schema_mode: table"}
+    preflight -->|approved configuration| foundation["Foundation plan/apply: Pub/Sub topics and BigQuery dataset"]
+    foundation --> ddl["Run DDL from approved table-schema JSON"]
+    ddl --> table_check["Verify table exists and schema is compatible"]
+    table_check --> delivery["Delivery plan/apply: table IAM, then native subscription"]
+    delivery --> verify["gcloud verifies table, table-schema mode, and metadata setting"]
+  end
+
+  preflight -->|current profiles use none| blocked["BLOCKED before infrastructure side effects"]
+  approval["Production trigger approval and invoker restrictions are external and unverified"] -.-> preflight
+  failure["A failed command stops the build before later stages"] -.-> module_test
+
+  classDef buildStep fill:#dae8fc,stroke:#6c8ebf,color:#1f2937,stroke-width:1px;
+  classDef cloudStep fill:#d5e8d4,stroke:#82b366,color:#1f2937,stroke-width:1px;
+  classDef pending fill:#fff2cc,stroke:#d6b656,color:#1f2937,stroke-width:1px;
+  classDef warning fill:#f8cecc,stroke:#b85450,color:#1f2937,stroke-width:1px;
+  class install,tests,validate,module_test buildStep;
+  class foundation,ddl,table_check,delivery,verify cloudStep;
+  class approval pending;
+  class preflight,blocked,failure warning;

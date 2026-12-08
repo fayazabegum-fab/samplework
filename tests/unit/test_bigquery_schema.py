@@ -72,6 +72,19 @@ def test_rejects_unknown_field_properties() -> None:
         )
 
 
+def test_rejects_field_descriptions_until_ddl_supports_them() -> None:
+    with pytest.raises(BigQuerySchemaError, match="description is not supported"):
+        validate_table_schema(
+            [
+                {
+                    "name": "synthetic_name",
+                    "type": "STRING",
+                    "description": "synthetic description",
+                }
+            ]
+        )
+
+
 def test_fixture_is_json_only_for_tests() -> None:
     assert json.loads(SYNTHETIC_SCHEMA.read_text(encoding="utf-8"))[0]["name"].startswith(
         "synthetic_"

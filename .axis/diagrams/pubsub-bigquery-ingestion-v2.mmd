@@ -1,0 +1,62 @@
+%% source-revision: 437bc1a
+C4Container
+title Pub/Sub-to-BigQuery Phase 1 architecture (source 437bc1a)
+
+System_Ext(publisher, "Publisher", "External producer; approved JSON contract and sample are missing")
+
+System_Boundary(inputs, "REPOSITORY INPUTS") {
+  Container(environment, "Environment YAML", "config/*.yaml", "Current profiles use schema_mode: none; deployment is blocked")
+  Container(schema, "Approved table-schema JSON", "Required input; not present", "Publisher fields must not be inferred")
+}
+
+System_Boundary(deployment, "DEPLOYMENT CONTROL PLANE") {
+  Container(cloudBuild, "Cloud Build", "Google Cloud Build", "Primary Phase 1 orchestrator; validates and runs deployment")
+  Container(script, "Shared deployment script", "scripts/deploy_infrastructure.sh", "Sequences foundation, DDL, and delivery stages")
+  Container(terraform, "Terraform", "Reusable Google provider modules", "Creates topics, datasets, service identity, IAM, and subscription")
+  Container(ddl, "DDL runner", "scripts/apply_ddl.py", "Creates and checks the BigQuery destination table")
+}
+
+System_Boundary(gcp, "GOOGLE CLOUD DATA PLANE") {
+  Container(topic, "Pub/Sub topic", "Google Cloud Pub/Sub", "Receives unchanged publisher messages")
+  Container(subscription, "Native BigQuery subscription", "Google Cloud Pub/Sub", "Uses table schema and configured metadata; delivery is at least once")
+  ContainerDb(dataset, "BigQuery dataset", "Google BigQuery", "Provisioned in the foundation stage")
+  ContainerDb(table, "Raw BigQuery table", "Google BigQuery", "Created from the approved table-schema JSON")
+  Container(serviceAgent, "Pub/Sub service agent", "Google Cloud IAM", "Google-managed identity")
+  Container(tableIam, "Table IAM grant", "Terraform resource", "roles/bigquery.dataEditor on the destination table")
+}
+
+Container(legend, "Legend", "Visual key", "Green: GCP data-plane resources; blue or purple: configuration and deployment tools; amber: external or pending input. Relationship labels identify containment, prerequisites, and pending inputs; draw.io uses dashed lines for these links.")
+
+Rel(publisher, topic, "Publishes unchanged messages; JSON contract unverified")
+Rel(topic, subscription, "Google-managed delivery")
+Rel(subscription, table, "use_table_schema; at-least-once writes")
+Rel(dataset, table, "Contains")
+Rel(environment, script, "Selects environment configuration")
+Rel(schema, ddl, "Required table fields; approval pending")
+Rel(cloudBuild, script, "Runs validation and deployment")
+Rel(script, terraform, "Foundation plan/apply, then delivery plan/apply")
+Rel(script, ddl, "Creates and checks table between Terraform stages")
+Rel(ddl, table, "Creates table from approved schema")
+Rel(terraform, topic, "Creates topic")
+Rel(terraform, dataset, "Creates dataset")
+Rel(terraform, serviceAgent, "Creates Pub/Sub service identity")
+Rel(terraform, tableIam, "Configures table-scoped permission")
+Rel(serviceAgent, tableIam, "Receives destination-table role")
+Rel(tableIam, table, "Grants destination-table access")
+Rel(tableIam, subscription, "IAM dependency before subscription creation")
+Rel(terraform, subscription, "Creates native subscription")
+
+UpdateElementStyle(publisher, $bgColor="#fff2cc", $fontColor="#1f2937", $borderColor="#d6b656")
+UpdateElementStyle(environment, $bgColor="#dae8fc", $fontColor="#1f2937", $borderColor="#6c8ebf")
+UpdateElementStyle(schema, $bgColor="#fff2cc", $fontColor="#1f2937", $borderColor="#d6b656")
+UpdateElementStyle(cloudBuild, $bgColor="#e1d5e7", $fontColor="#1f2937", $borderColor="#9673a6")
+UpdateElementStyle(script, $bgColor="#e1d5e7", $fontColor="#1f2937", $borderColor="#9673a6")
+UpdateElementStyle(terraform, $bgColor="#dae8fc", $fontColor="#1f2937", $borderColor="#6c8ebf")
+UpdateElementStyle(ddl, $bgColor="#dae8fc", $fontColor="#1f2937", $borderColor="#6c8ebf")
+UpdateElementStyle(topic, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(subscription, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(dataset, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(table, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(serviceAgent, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(tableIam, $bgColor="#d5e8d4", $fontColor="#1f2937", $borderColor="#82b366")
+UpdateElementStyle(legend, $bgColor="#f7faff", $fontColor="#1f2937", $borderColor="#6c8ebf")

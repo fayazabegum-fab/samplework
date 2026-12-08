@@ -1,0 +1,95 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="pubsub-bigquery-deployment-flow" name="Cloud Build deployment order - 437bc1a">
+    <mxGraphModel dx="2050" dy="850" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2050" pageHeight="850" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="cloudbuild-boundary" value="CLOUD BUILD - VALIDATION AND DEPLOYMENT" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7faff;strokeColor=#6c8ebf;dashed=1;verticalAlign=top;align=left;spacingTop=12;fontStyle=1;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="30" y="70" width="1950" height="540" as="geometry" />
+        </mxCell>
+        <mxCell id="install" value="Install Terraform&lt;br&gt;and Python dependencies" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="65" y="220" width="170" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="tests" value="Run Ruff&lt;br&gt;and pytest" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="275" y="220" width="160" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="validate" value="Validate configuration&lt;br&gt;Terraform fmt, init, validate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="475" y="220" width="185" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="module-test" value="Subscription module&lt;br&gt;init, validate, test" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="700" y="220" width="185" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="preflight" value="Deployment preflight&lt;br&gt;requires schema_mode: table" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="925" y="220" width="185" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="foundation" value="Foundation plan/apply&lt;br&gt;Pub/Sub topics + BigQuery dataset" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_pubsub;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1150" y="220" width="190" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="ddl" value="DDL runner&lt;br&gt;Create table from approved JSON" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1380" y="220" width="175" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="table-check" value="Verify table exists&lt;br&gt;and schema compatibility" style="shape=mxgraph.gcp2.hexIcon;prIcon=bigquery;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1595" y="220" width="175" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="delivery" value="Delivery plan/apply&lt;br&gt;Table IAM, then native subscription" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_pubsub;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1810" y="220" width="150" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="blocked" value="BLOCKED&lt;br&gt;Current profiles use schema_mode: none&lt;br&gt;No infrastructure side effects" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="920" y="390" width="220" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="verify" value="gcloud subscription verification&lt;br&gt;Destination table, schema mode, metadata" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_pubsub;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1810" y="390" width="150" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="approval-note" value="Production trigger approval and invoker restrictions are external controls; configuration is unverified." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="65" y="665" width="490" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="failure-note" value="Any failed command stops Cloud Build before later stages." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="590" y="665" width="360" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="LEGEND&lt;br&gt;Blue: deployment tools&lt;br&gt;Green: GCP-managed resources&lt;br&gt;Amber: external/unverified&lt;br&gt;Red: blocked or failure state&lt;br&gt;Solid: stage order | Dashed: note or condition" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7faff;strokeColor=#6c8ebf;align=left;verticalAlign=middle;spacing=8;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="990" y="650" width="430" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;" edge="1" parent="1" source="install" target="tests">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;" edge="1" parent="1" source="tests" target="validate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;" edge="1" parent="1" source="validate" target="module-test">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;" edge="1" parent="1" source="module-test" target="preflight">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" value="table mode" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;fontColor=#1f2937;" edge="1" parent="1" source="preflight" target="foundation">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;" edge="1" parent="1" source="foundation" target="ddl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;" edge="1" parent="1" source="ddl" target="table-check">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;" edge="1" parent="1" source="table-check" target="delivery">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="s9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;" edge="1" parent="1" source="delivery" target="verify">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1885" y="360" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="blocked-edge" value="current profiles: none" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=block;endFill=1;strokeColor=#b85450;fontColor=#1f2937;" edge="1" parent="1" source="preflight" target="blocked">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="approval-edge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=none;strokeColor=#d6b656;" edge="1" parent="1" source="approval-note" target="preflight">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="failure-edge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=none;strokeColor=#d6b656;" edge="1" parent="1" source="failure-note" target="module-test">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

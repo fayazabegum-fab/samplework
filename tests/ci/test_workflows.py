@@ -44,17 +44,14 @@ def test_cloud_build_uses_shared_validation_and_deployment_script() -> None:
     assert step_ids.index("approved-deploy") < step_ids.index("verify-subscriptions")
 
 
-def test_github_workflows_share_scripts_and_use_workload_identity() -> None:
+def test_github_ci_workflow_uses_shared_scripts_and_workload_identity() -> None:
     ci = _load_yaml(REPOSITORY_ROOT / ".github/workflows/terraform-ci.yml")
-    deploy = _load_yaml(REPOSITORY_ROOT / ".github/workflows/deploy.yml")
     ci_text = str(ci)
-    deploy_text = str(deploy)
 
     assert SHARED_DEPLOY_COMMAND in ci_text
     assert "google-github-actions/auth@v2" in ci_text
     assert "workload_identity_provider" in ci_text
-    assert SHARED_DEPLOY_COMMAND in deploy_text
-    assert "google-github-actions/auth@v2" in deploy_text
-    assert "workload_identity_provider" in deploy_text
-    assert "${{ inputs.environment }}" in deploy_text
-    assert "TF_APPLY_APPROVED" in deploy_text
+
+
+def test_github_actions_deployment_workflow_is_absent() -> None:
+    assert not (REPOSITORY_ROOT / ".github/workflows/deploy.yml").exists()

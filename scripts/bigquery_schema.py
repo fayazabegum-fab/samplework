@@ -99,9 +99,10 @@ def _normalize_fields(value: Any, context: str) -> tuple[dict[str, Any], ...]:
                 f"{field_context}.mode must be NULLABLE, REQUIRED, or REPEATED"
             )
         mode = mode.upper()
-        description = field.get("description")
-        if description is not None and not isinstance(description, str):
-            raise BigQuerySchemaError(f"{field_context}.description must be a string")
+        if "description" in field:
+            raise BigQuerySchemaError(
+                f"{field_context}.description is not supported by the DDL renderer"
+            )
 
         child_fields: tuple[dict[str, Any], ...] = ()
         if field_type == "STRUCT":

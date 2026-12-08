@@ -1,0 +1,115 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="pubsub-bigquery-ingestion-v2" name="Pub/Sub-to-BigQuery architecture - 437bc1a">
+    <mxGraphModel dx="1800" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1800" pageHeight="1000" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="inputs-boundary" value="REPOSITORY INPUTS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7faff;strokeColor=#6c8ebf;dashed=1;verticalAlign=top;align=left;spacingTop=12;fontStyle=1;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="220" y="50" width="270" height="300" as="geometry" />
+        </mxCell>
+        <mxCell id="deployment-boundary" value="DEPLOYMENT CONTROL PLANE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#faf7fc;strokeColor=#9673a6;dashed=1;verticalAlign=top;align=left;spacingTop=12;fontStyle=1;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="220" y="390" width="330" height="550" as="geometry" />
+        </mxCell>
+        <mxCell id="gcp-boundary" value="GOOGLE CLOUD DATA PLANE" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f6fbf3;strokeColor=#82b366;dashed=1;verticalAlign=top;align=left;spacingTop=12;fontStyle=1;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="590" y="50" width="1170" height="890" as="geometry" />
+        </mxCell>
+        <mxCell id="publisher" value="Publisher&lt;br&gt;External producer&lt;br&gt;Contract and sample pending" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="30" y="230" width="160" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="environment" value="Environment YAML&lt;br&gt;config/*.yaml&lt;br&gt;Current profiles: schema_mode none" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="260" y="120" width="190" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="schema" value="Approved table-schema JSON&lt;br&gt;Required input; not present" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="260" y="240" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="cloudbuild" value="Cloud Build&lt;br&gt;Primary deployment orchestrator" style="shape=mxgraph.gcp2.hexIcon;prIcon=container_builder;prType=standard;fillColor=#e1d5e7;strokeColor=#9673a6;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="290" y="440" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="deploy-script" value="Shared deployment script&lt;br&gt;scripts/deploy_infrastructure.sh" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="290" y="555" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform" value="Terraform&lt;br&gt;Foundation, then delivery plans" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="290" y="675" width="190" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="ddl" value="DDL runner&lt;br&gt;scripts/apply_ddl.py&lt;br&gt;Create and check table" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="290" y="795" width="190" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="topic" value="Pub/Sub topic" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_pubsub;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="650" y="160" width="180" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="subscription" value="Native BigQuery&lt;br&gt;subscription&lt;br&gt;use_table_schema=true" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_pubsub;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="920" y="160" width="210" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="dataset" value="BigQuery dataset&lt;br&gt;Terraform-managed" style="shape=mxgraph.gcp2.hexIcon;prIcon=bigquery;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="910" y="410" width="190" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="table" value="BigQuery raw table&lt;br&gt;Schema and metadata from approved JSON&lt;br&gt;Publisher contract pending" style="shape=mxgraph.gcp2.hexIcon;prIcon=bigquery;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1260" y="390" width="220" height="130" as="geometry" />
+        </mxCell>
+        <mxCell id="service-agent" value="Pub/Sub service agent" style="shape=mxgraph.gcp2.hexIcon;prIcon=cloud_iam;prType=standard;fillColor=#d5e8d4;strokeColor=#82b366;whiteSpace=wrap;html=1;align=center;verticalLabelPosition=bottom;verticalAlign=top;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="650" y="650" width="180" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="table-iam" value="Table-scoped IAM grant&lt;br&gt;roles/bigquery.dataEditor" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;align=center;verticalAlign=middle;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="950" y="650" width="220" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="LEGEND&lt;br&gt;Green: GCP data-plane resources&lt;br&gt;Blue/purple: configuration and deployment tools&lt;br&gt;Amber: external or pending input&lt;br&gt;Solid: data/control flow | Dashed: containment, prerequisite, or pending input" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f7faff;strokeColor=#6c8ebf;align=left;verticalAlign=middle;spacing=8;fontColor=#1f2937;" vertex="1" parent="1">
+          <mxGeometry x="1260" y="680" width="430" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="publisher-topic" value="Unchanged messages; JSON contract unverified" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#d6b656;fontColor=#1f2937;" edge="1" parent="1" source="publisher" target="topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="topic-subscription" value="Google-managed delivery" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#548235;fontColor=#1f2937;" edge="1" parent="1" source="topic" target="subscription">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="subscription-table" value="At-least-once writes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#548235;fontColor=#1f2937;" edge="1" parent="1" source="subscription" target="table">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="dataset-table" value="Contains" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=none;strokeColor=#82b366;fontColor=#1f2937;" edge="1" parent="1" source="dataset" target="table">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="environment-script" value="Environment configuration" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="environment" target="deploy-script">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="schema-ddl" value="Required JSON input; approval pending" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=block;endFill=1;strokeColor=#d6b656;fontColor=#1f2937;" edge="1" parent="1" source="schema" target="ddl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="cloudbuild-script" value="Runs validation and deployment" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#9673a6;fontColor=#1f2937;" edge="1" parent="1" source="cloudbuild" target="deploy-script">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="script-terraform" value="Foundation, then delivery plans/applies" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="deploy-script" target="terraform">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="script-ddl" value="Between Terraform stages" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="deploy-script" target="ddl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform-topic" value="Creates topic" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="terraform" target="topic">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform-dataset" value="Creates dataset" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="terraform" target="dataset">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform-agent" value="Creates service identity" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="terraform" target="service-agent">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform-iam" value="Configures table permission" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="terraform" target="table-iam">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="ddl-table" value="Creates and checks table" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="ddl" target="table">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="iam-table" value="Grants destination-table access" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=block;endFill=1;strokeColor=#82b366;fontColor=#1f2937;" edge="1" parent="1" source="table-iam" target="table">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="agent-iam" value="Receives destination-table role" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#82b366;fontColor=#1f2937;" edge="1" parent="1" source="service-agent" target="table-iam">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="iam-subscription" value="Dependency before subscription creation" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;endArrow=block;endFill=1;strokeColor=#82b366;fontColor=#1f2937;" edge="1" parent="1" source="table-iam" target="subscription">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="terraform-subscription" value="Creates native subscription" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=block;endFill=1;strokeColor=#6c8ebf;fontColor=#1f2937;" edge="1" parent="1" source="terraform" target="subscription">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

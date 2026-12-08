@@ -39,7 +39,6 @@ module "pubsub_topics" {
 
   project_id             = local.config.project_id
   topic_name             = each.value.topic
-  topic_schema           = try(each.value.topic_schema, null)
   dead_letter_topic_name = try(each.value.dead_letter.topic, null)
   labels                 = merge(local.labels, try(each.value.labels, {}))
 }
@@ -61,6 +60,8 @@ data "google_bigquery_table" "destination" {
   project    = local.config.project_id
   dataset_id = each.value.dataset
   table_id   = each.value.table
+
+  depends_on = [module.bigquery]
 }
 
 resource "google_bigquery_table_iam_member" "pubsub_service_agent" {
@@ -94,7 +95,6 @@ module "pubsub_bigquery_subscriptions" {
     data.google_bigquery_table.destination[each.key].dataset_id,
     data.google_bigquery_table.destination[each.key].table_id,
   ])
-  schema_mode         = try(each.value.schema_mode, "none")
   write_metadata      = try(each.value.write_metadata, true)
   drop_unknown_fields = try(each.value.drop_unknown_fields, false)
   dead_letter = try(each.value.dead_letter, null) == null ? null : {

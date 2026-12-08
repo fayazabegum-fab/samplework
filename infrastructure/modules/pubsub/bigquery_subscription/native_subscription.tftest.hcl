@@ -1,6 +1,6 @@
 mock_provider "google" {}
 
-run "schema_free_subscription_writes_metadata" {
+run "table_schema_subscription_writes_metadata" {
   command = plan
 
   variables {
@@ -8,7 +8,6 @@ run "schema_free_subscription_writes_metadata" {
     subscription_name = "raw-sample-test-sub"
     topic_id          = "projects/sample-project-123/topics/raw-sample-test"
     table             = "sample-project-123.raw_test.sample_messages"
-    schema_mode       = "none"
     write_metadata    = true
   }
 
@@ -23,7 +22,12 @@ run "schema_free_subscription_writes_metadata" {
   }
 
   assert {
-    condition     = !google_pubsub_subscription.this.bigquery_config[0].use_topic_schema && !google_pubsub_subscription.this.bigquery_config[0].use_table_schema
-    error_message = "Schema-free mode must not enable topic or table schema delivery."
+    condition     = !google_pubsub_subscription.this.bigquery_config[0].drop_unknown_fields
+    error_message = "Phase 1 must reject unknown fields rather than drop them."
+  }
+
+  assert {
+    condition     = !google_pubsub_subscription.this.bigquery_config[0].use_topic_schema && google_pubsub_subscription.this.bigquery_config[0].use_table_schema
+    error_message = "Phase 1 must use native table-schema delivery."
   }
 }

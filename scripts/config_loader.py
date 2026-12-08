@@ -9,6 +9,12 @@ from typing import Any
 
 import yaml
 
+from scripts.bigquery_schema import (
+    BigQuerySchemaError,
+    load_table_schema,
+    validate_metadata_fields,
+)
+
 _PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]\Z")
 _PIPELINE_NAME = re.compile(r"[a-z][a-z0-9-]{0,62}\Z")
 _PUBSUB_NAME = re.compile(r"[A-Za-z][A-Za-z0-9._~+%-]{1,253}[A-Za-z0-9]\Z")
@@ -89,7 +95,6 @@ class PipelineConfig:
     drop_unknown_fields: bool = False
     clustering: tuple[str, ...] = ()
     labels: tuple[tuple[str, str], ...] = ()
-    topic_schema: dict[str, str] | None = None
     dead_letter_topic: str | None = None
     dead_letter_max_delivery_attempts: int | None = None
 
@@ -146,27 +151,6 @@ def _labels(value: Any, context: str) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(labels))
 
 
-def _topic_schema(value: Any, context: str) -> dict[str, str]:
-    schema = _mapping(value, context)
-    _validate_keys(schema, {"name", "type", "definition", "encoding"}, context)
-    name = _required_string(schema, "name", context)
-    if not _PUBSUB_NAME.fullmatch(name):
-        raise ConfigError(f"{context}.name must be a valid Pub/Sub schema identifier")
-    schema_type = _required_string(schema, "type", context)
-    definition = _required_string(schema, "definition", context)
-    encoding = _required_string(schema, "encoding", context)
-    if schema_type not in {"AVRO", "PROTOCOL_BUFFER"}:
-        raise ConfigError(f"{context}.type must be AVRO or PROTOCOL_BUFFER")
-    if encoding not in {"JSON", "BINARY"}:
-        raise ConfigError(f"{context}.encoding must be JSON or BINARY")
-    return {
-        "name": name,
-        "type": schema_type,
-        "definition": definition,
-        "encoding": encoding,
-    }
-
-
 def _validate_monitoring(value: Any) -> None:
     monitoring = _mapping(value, "configuration.monitoring")
     _validate_keys(monitoring, {"alert_policies"}, "configuration.monitoring")
@@ -220,15 +204,26 @@ def _validate_monitoring(value: Any) -> None:
             raise ConfigError(f"{context}.notification_channels must be a non-empty list")
 
 
-def _schema_reference(value: str, context: str) -> str:
+def _schema_reference(value: str, schema_mode: str, context: str) -> Path:
     path = PurePosixPath(value)
-    if not path.parts or path.is_absolute() or ".." in path.parts or path.parts[0] != "sql":
-        raise ConfigError(f"{context}.schema_ref must be a relative path under sql/")
+    schema_directory = "schemas" if schema_mode == "table" else "sql"
+    expected_suffix = ".json" if schema_mode == "table" else ".sql"
+    if (
+        not path.parts
+        or path.is_absolute()
+        or ".." in path.parts
+        or path.parts[0] != schema_directory
+        or path.suffix != expected_suffix
+    ):
+        raise ConfigError(
+            f"{context}.schema_ref must be a relative {expected_suffix} path under "
+            f"{schema_directory}/"
+        )
     repository_root = Path(__file__).resolve().parents[1]
     schema_path = (repository_root / Path(*path.parts)).resolve()
     if not schema_path.is_relative_to(repository_root) or not schema_path.is_file():
-        raise ConfigError(f"{context}.schema_ref must point to a checked-in SQL file")
-    return value
+        raise ConfigError(f"{context}.schema_ref must point to a checked-in schema file")
+    return schema_path
 
 
 def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppConfig:
@@ -285,7 +280,6 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
             "drop_unknown_fields",
             "clustering",
             "labels",
-            "topic_schema",
             "dead_letter",
         }
         _validate_keys(pipeline, expected, context)
@@ -304,14 +298,19 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
         if not _BIGQUERY_ID.fullmatch(dataset) or not _BIGQUERY_ID.fullmatch(table):
             raise ConfigError(f"{context} dataset and table must be valid BigQuery identifiers")
 
-        schema_ref = _schema_reference(_required_string(pipeline, "schema_ref", context), context)
         schema_mode = pipeline.get("schema_mode", "none")
-        if not isinstance(schema_mode, str) or schema_mode not in {"none", "topic", "table"}:
-            raise ConfigError(f"{context}.schema_mode must be none, topic, or table")
+        if not isinstance(schema_mode, str) or schema_mode not in {"none", "table"}:
+            raise ConfigError(f"{context}.schema_mode must be none or table")
+        schema_path = _schema_reference(
+            _required_string(pipeline, "schema_ref", context),
+            schema_mode,
+            context,
+        )
+        schema_ref = _required_string(pipeline, "schema_ref", context)
         write_metadata = _optional_bool(pipeline, "write_metadata", True, context)
         drop_unknown_fields = _optional_bool(pipeline, "drop_unknown_fields", False, context)
-        if drop_unknown_fields and schema_mode == "none":
-            raise ConfigError(f"{context}.drop_unknown_fields requires a schema mode")
+        if drop_unknown_fields:
+            raise ConfigError(f"{context}.drop_unknown_fields is disabled for Phase 1")
 
         raw_clustering = pipeline.get("clustering", [])
         if not isinstance(raw_clustering, list) or not all(
@@ -329,15 +328,13 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
                 )
 
         labels = _labels(pipeline.get("labels", {}), f"{context}.labels")
-        raw_topic_schema = pipeline.get("topic_schema")
-        if schema_mode == "topic":
-            if raw_topic_schema is None:
-                raise ConfigError(f"{context}.topic_schema is required for topic schema mode")
-            topic_schema = _topic_schema(raw_topic_schema, f"{context}.topic_schema")
-        elif raw_topic_schema is not None:
-            raise ConfigError(f"{context}.topic_schema requires topic schema mode")
-        else:
-            topic_schema = None
+        if schema_mode == "table":
+            try:
+                table_schema = load_table_schema(schema_path)
+                if write_metadata:
+                    validate_metadata_fields(table_schema)
+            except BigQuerySchemaError as error:
+                raise ConfigError(f"{context}.schema_ref is invalid: {error}") from error
 
         dead_letter = pipeline.get("dead_letter")
         if dead_letter is None:
@@ -360,8 +357,15 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
             if dead_letter_topic == topic:
                 raise ConfigError(f"{context}.dead_letter.topic must differ from the source topic")
             attempts = dead_letter_config.get("max_delivery_attempts")
-            if isinstance(attempts, bool) or not isinstance(attempts, int) or not 5 <= attempts <= 100:
-                raise ConfigError(f"{context}.dead_letter.max_delivery_attempts must be between 5 and 100")
+            invalid_attempts = (
+                isinstance(attempts, bool)
+                or not isinstance(attempts, int)
+                or not 5 <= attempts <= 100
+            )
+            if invalid_attempts:
+                raise ConfigError(
+                    f"{context}.dead_letter.max_delivery_attempts must be between 5 and 100"
+                )
             dead_letter_max_delivery_attempts = attempts
 
         pipelines.append(
@@ -377,7 +381,6 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
                 drop_unknown_fields=drop_unknown_fields,
                 clustering=tuple(raw_clustering),
                 labels=labels,
-                topic_schema=topic_schema,
                 dead_letter_topic=dead_letter_topic,
                 dead_letter_max_delivery_attempts=dead_letter_max_delivery_attempts,
             )
@@ -392,11 +395,6 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
         for pipeline in pipelines
         if pipeline.dead_letter_topic is not None
     ]
-    schema_names = [
-        pipeline.topic_schema["name"]
-        for pipeline in pipelines
-        if pipeline.topic_schema is not None
-    ]
     if len(set(names)) != len(names):
         raise ConfigError("configuration pipeline names must be unique")
     if len(set(topics)) != len(topics):
@@ -405,8 +403,6 @@ def load_config(path: str | Path, *, allow_placeholders: bool = False) -> AppCon
         raise ConfigError("configuration dead-letter topic names must be unique")
     if set(topics) & set(dead_letter_topics):
         raise ConfigError("configuration dead-letter topics must differ from source topics")
-    if len(set(schema_names)) != len(schema_names):
-        raise ConfigError("configuration topic schema names must be unique")
     if len(set(subscriptions)) != len(subscriptions):
         raise ConfigError("configuration subscription names must be unique")
     if len(set(tables)) != len(tables):

@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+import scripts.config_loader as config_loader
 from scripts.config_loader import ConfigError, load_config
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _write_config(path: Path, **overrides: object) -> Path:
@@ -83,6 +86,7 @@ def test_loads_native_raw_delivery_settings(tmp_path: Path) -> None:
 
     assert config.pipelines[0].schema_mode == "none"
     assert config.pipelines[0].write_metadata is True
+    assert config.pipelines[0].drop_unknown_fields is False
     assert config.pipelines[0].clustering == ("message_id",)
     assert config.pipelines[0].labels == (("team", "platform"),)
 
@@ -90,11 +94,8 @@ def test_loads_native_raw_delivery_settings(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("pipeline_overrides", "error"),
     [
-        ({"schema_mode": "json"}, "schema_mode must be none, topic, or table"),
-        (
-            {"drop_unknown_fields": True},
-            "drop_unknown_fields requires a schema mode",
-        ),
+        ({"schema_mode": "json"}, "schema_mode must be none or table"),
+    ({"drop_unknown_fields": True}, "drop_unknown_fields is disabled for Phase 1"),
         ({"write_metadata": "yes"}, "write_metadata must be a boolean"),
         ({"clustering": ["data"]}, "clustering must use metadata columns"),
     ],
@@ -119,7 +120,7 @@ def test_rejects_invalid_native_subscription_settings(
         load_config(config_file)
 
 
-def test_requires_a_topic_schema_when_topic_schema_mode_is_selected(tmp_path: Path) -> None:
+def test_rejects_deferred_topic_schema_mode(tmp_path: Path) -> None:
     config_file = _write_config(
         tmp_path / "test.yaml",
         pipelines=[
@@ -135,19 +136,11 @@ def test_requires_a_topic_schema_when_topic_schema_mode_is_selected(tmp_path: Pa
         ],
     )
 
-    with pytest.raises(ConfigError, match="topic_schema is required"):
+    with pytest.raises(ConfigError, match="schema_mode must be none or table"):
         load_config(config_file)
 
 
-@pytest.mark.parametrize(
-    ("schema_type", "encoding"),
-    [("AVRO", "JSON"), ("PROTOCOL_BUFFER", "BINARY")],
-)
-def test_loads_supported_topic_schema_settings(
-    tmp_path: Path,
-    schema_type: str,
-    encoding: str,
-) -> None:
+def test_rejects_deferred_topic_schema_configuration(tmp_path: Path) -> None:
     config_file = _write_config(
         tmp_path / "test.yaml",
         pipelines=[
@@ -161,23 +154,17 @@ def test_loads_supported_topic_schema_settings(
                 "schema_mode": "topic",
                 "drop_unknown_fields": True,
                 "topic_schema": {
-                    "name": "sample-schema",
-                    "type": schema_type,
-                    "definition": "schema definition supplied by the publisher owner",
-                    "encoding": encoding,
+                    "name": "synthetic-schema",
+                    "type": "AVRO",
+                    "definition": "synthetic test-only schema",
+                    "encoding": "JSON",
                 },
             }
         ],
     )
 
-    config = load_config(config_file)
-
-    assert config.pipelines[0].topic_schema == {
-        "name": "sample-schema",
-        "type": schema_type,
-        "definition": "schema definition supplied by the publisher owner",
-        "encoding": encoding,
-    }
+    with pytest.raises(ConfigError, match="unsupported fields: topic_schema"):
+        load_config(config_file)
 
 
 def test_rejects_placeholder_project_id(tmp_path: Path) -> None:
@@ -203,7 +190,7 @@ def test_rejects_unsupported_bigquery_location(tmp_path: Path) -> None:
         load_config(config_file)
 
 
-def test_rejects_schema_reference_outside_sql_directory(tmp_path: Path) -> None:
+def test_rejects_schema_reference_outside_allowed_directory(tmp_path: Path) -> None:
     config_file = _write_config(
         tmp_path / "test.yaml",
         pipelines=[
@@ -218,7 +205,7 @@ def test_rejects_schema_reference_outside_sql_directory(tmp_path: Path) -> None:
         ],
     )
 
-    with pytest.raises(ConfigError, match="relative path under sql"):
+    with pytest.raises(ConfigError, match="relative .sql path under sql"):
         load_config(config_file)
 
 
@@ -237,7 +224,144 @@ def test_rejects_missing_schema_file(tmp_path: Path) -> None:
         ],
     )
 
-    with pytest.raises(ConfigError, match="checked-in SQL file"):
+    with pytest.raises(ConfigError, match="checked-in schema file"):
+        load_config(config_file)
+
+
+def test_table_mode_requires_json_schema_path_under_schemas(tmp_path: Path) -> None:
+    config_file = _write_config(
+        tmp_path / "test.yaml",
+        pipelines=[
+            {
+                "name": "sample",
+                "topic": "raw-sample-test",
+                "subscription": "raw-sample-test-sub",
+                "dataset": "raw_test",
+                "table": "sample_messages",
+                "schema_ref": "sql/tables/raw_message.sql",
+                "schema_mode": "table",
+            }
+        ],
+    )
+
+    with pytest.raises(ConfigError, match="relative .json path under schemas"):
+        load_config(config_file)
+
+
+def test_loads_table_mode_with_a_test_only_schema_fixture(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository_root = tmp_path / "repository"
+    (repository_root / "scripts").mkdir(parents=True)
+    schema_file = repository_root / "schemas/synthetic.json"
+    schema_file.parent.mkdir()
+    schema_file.write_text(
+        (REPOSITORY_ROOT / "tests/fixtures/synthetic_bigquery_table_schema.json").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        config_loader,
+        "__file__",
+        str(repository_root / "scripts/config_loader.py"),
+    )
+    config_file = _write_config(
+        tmp_path / "test.yaml",
+        pipelines=[
+            {
+                "name": "sample",
+                "topic": "raw-sample-test",
+                "subscription": "raw-sample-test-sub",
+                "dataset": "raw_test",
+                "table": "sample_messages",
+                "schema_ref": "schemas/synthetic.json",
+                "schema_mode": "table",
+                "drop_unknown_fields": False,
+            }
+        ],
+    )
+
+    config = load_config(config_file)
+
+    assert config.pipelines[0].schema_mode == "table"
+    assert config.pipelines[0].schema_ref == "schemas/synthetic.json"
+    assert config.pipelines[0].drop_unknown_fields is False
+
+
+def test_table_mode_rejects_drop_unknown_fields_before_schema_loading(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository_root = tmp_path / "repository"
+    (repository_root / "scripts").mkdir(parents=True)
+    schema_file = repository_root / "schemas/synthetic.json"
+    schema_file.parent.mkdir()
+    schema_file.write_text(
+        (REPOSITORY_ROOT / "tests/fixtures/synthetic_bigquery_table_schema.json").read_text(
+            encoding="utf-8",
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        config_loader,
+        "__file__",
+        str(repository_root / "scripts/config_loader.py"),
+    )
+    config_file = _write_config(
+        tmp_path / "test.yaml",
+        pipelines=[
+            {
+                "name": "sample",
+                "topic": "raw-sample-test",
+                "subscription": "raw-sample-test-sub",
+                "dataset": "raw_test",
+                "table": "sample_messages",
+                "schema_ref": "schemas/synthetic.json",
+                "schema_mode": "table",
+                "drop_unknown_fields": True,
+            }
+        ],
+    )
+
+    with pytest.raises(ConfigError, match="drop_unknown_fields is disabled for Phase 1"):
+        load_config(config_file)
+
+
+def test_table_mode_rejects_metadata_field_collision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repository_root = tmp_path / "repository"
+    (repository_root / "scripts").mkdir(parents=True)
+    schema_file = repository_root / "schemas/synthetic.json"
+    schema_file.parent.mkdir()
+    schema_file.write_text(
+        '[{"name":"message_id","type":"STRING"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        config_loader,
+        "__file__",
+        str(repository_root / "scripts/config_loader.py"),
+    )
+    config_file = _write_config(
+        tmp_path / "test.yaml",
+        pipelines=[
+            {
+                "name": "sample",
+                "topic": "raw-sample-test",
+                "subscription": "raw-sample-test-sub",
+                "dataset": "raw_test",
+                "table": "sample_messages",
+                "schema_ref": "schemas/synthetic.json",
+                "schema_mode": "table",
+            }
+        ],
+    )
+
+    with pytest.raises(ConfigError, match="conflict with Pub/Sub metadata"):
         load_config(config_file)
 
 

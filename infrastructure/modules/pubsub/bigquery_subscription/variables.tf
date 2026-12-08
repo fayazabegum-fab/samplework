@@ -18,16 +18,6 @@ variable "table" {
   type        = string
 }
 
-variable "schema_mode" {
-  description = "Native subscription schema mode: none, topic, or table."
-  type        = string
-
-  validation {
-    condition     = contains(["none", "topic", "table"], var.schema_mode)
-    error_message = "schema_mode must be none, topic, or table."
-  }
-}
-
 variable "write_metadata" {
   description = "Write Pub/Sub metadata columns to BigQuery."
   type        = bool
@@ -39,8 +29,8 @@ variable "drop_unknown_fields" {
   default     = false
 
   validation {
-    condition     = !var.drop_unknown_fields || var.schema_mode != "none"
-    error_message = "drop_unknown_fields requires topic or table schema mode."
+    condition     = !var.drop_unknown_fields
+    error_message = "drop_unknown_fields is disabled for Phase 1."
   }
 }
 

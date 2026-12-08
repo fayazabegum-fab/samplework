@@ -69,6 +69,35 @@ def test_deploy_phase_requires_approval_before_terraform_runs(tmp_path: Path) ->
     assert not terraform_calls.exists()
 
 
+def test_deploy_phase_rejects_schema_free_profiles_before_terraform(
+    tmp_path: Path,
+) -> None:
+    _, terraform_calls = _terraform_stub(tmp_path)
+    environment = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "TERRAFORM_CALLS": str(terraform_calls),
+        "TF_APPLY_APPROVED": "1",
+    }
+
+    result = subprocess.run(
+        [
+            "bash",
+            str(REPOSITORY_ROOT / "scripts/deploy_infrastructure.sh"),
+            "dev",
+            "deploy",
+        ],
+        check=False,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    assert "requires table-schema mode" in result.stderr
+    assert not terraform_calls.exists()
+
+
 def test_deploy_script_keeps_the_native_delivery_stages_in_order() -> None:
     script = (REPOSITORY_ROOT / "scripts/deploy_infrastructure.sh").read_text(
         encoding="utf-8"
@@ -79,3 +108,17 @@ def test_deploy_script_keeps_the_native_delivery_stages_in_order() -> None:
     delivery_plan = script.rindex("terraform -chdir=")
 
     assert foundation_apply < ddl_apply < table_check < delivery_plan
+
+
+def test_plan_phase_only_plans_the_foundation() -> None:
+    script = (REPOSITORY_ROOT / "scripts/deploy_infrastructure.sh").read_text(
+        encoding="utf-8"
+    )
+    plan_branch = script.split('if [[ "$phase" == "plan" ]]', maxsplit=1)[1].split(
+        "fi",
+        maxsplit=1,
+    )[0]
+
+    assert "-target=module.pubsub_topics" in plan_branch
+    assert "-target=module.bigquery" in plan_branch
+    assert "scripts.apply_ddl" not in plan_branch

@@ -45,9 +45,26 @@ if [[ "$phase" == "validate" ]]; then
   exit 0
 fi
 
+if [[ "$phase" == "deploy" ]]; then
+  uv run python - "$config_file" <<'PY'
+import sys
+
+from scripts.config_loader import load_config
+
+config = load_config(sys.argv[1], allow_placeholders=True)
+invalid = [pipeline.name for pipeline in config.pipelines if pipeline.schema_mode != "table"]
+if invalid:
+    raise SystemExit(
+        "Phase 1 deployment requires table-schema mode for pipelines: "
+        + ", ".join(invalid)
+    )
+PY
+fi
+
 uv run python -c \
   'import sys; from scripts.config_loader import load_config; load_config(sys.argv[1])' \
   "$config_file"
+
 terraform fmt -check -recursive "$repo_root/infrastructure"
 terraform_init
 terraform -chdir="$terraform_root" validate
@@ -55,6 +72,8 @@ terraform -chdir="$terraform_root" validate
 if [[ "$phase" == "plan" ]]; then
   terraform -chdir="$terraform_root" plan \
     -input=false \
+    -target=module.pubsub_topics \
+    -target=module.bigquery \
     -var="config_file=../../config/${environment}.yaml"
   exit 0
 fi

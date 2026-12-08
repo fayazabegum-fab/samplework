@@ -23,34 +23,64 @@ steps:
     entrypoint: bash
     args:
       - -c
-      - pip install uv==0.13.9 && uv run pytest
+      - pip install uv==0.13.9 && uv run ruff check . && uv run pytest
   - id: validate
     name: python:3.12-slim
     entrypoint: bash
     args:
       - -c
-      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" validate
+      - |
+        set -euo pipefail
+        pip install uv==0.13.9
+        bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" validate
+        terraform -chdir=infrastructure/modules/pubsub/bigquery_subscription init -backend=false -input=false
+        terraform -chdir=infrastructure/modules/pubsub/bigquery_subscription validate
+        terraform -chdir=infrastructure/modules/pubsub/bigquery_subscription test
     env:
       - PATH=/workspace/bin:/usr/local/bin:/usr/bin
-  - id: terraform-plan
-    name: python:3.12-slim
-    entrypoint: bash
-    args:
-      - -c
-      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" plan
-    env:
-      - PATH=/workspace/bin:/usr/local/bin:/usr/bin
-      - TF_STATE_BUCKET=${_TF_STATE_BUCKET}
   - id: approved-deploy
     name: python:3.12-slim
     entrypoint: bash
     args:
       - -c
-      - pip install uv==0.13.9 && bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" deploy
+      - |
+        set -euo pipefail
+        pip install uv==0.13.9
+        bash scripts/deploy_infrastructure.sh "$_ENVIRONMENT" deploy
+        uv run python -c 'import sys; from scripts.config_loader import load_config; config=load_config(sys.argv[1]); print("\n".join("\t".join((config.project_id, pipeline.subscription, f"{config.project_id}.{pipeline.dataset}.{pipeline.table}", str(pipeline.write_metadata).lower())) for pipeline in config.pipelines))' "config/${_ENVIRONMENT}.yaml" > /workspace/subscriptions.tsv
     env:
       - PATH=/workspace/bin:/usr/local/bin:/usr/bin
       - TF_STATE_BUCKET=${_TF_STATE_BUCKET}
       - TF_APPLY_APPROVED=1
+  - id: verify-subscriptions
+    name: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+    entrypoint: bash
+    args:
+      - -c
+      - |
+        set -euo pipefail
+        while IFS=$'\t' read -r project_id subscription expected_table expected_metadata; do
+          [[ -n "$project_id" ]] || continue
+          actual="$(gcloud pubsub subscriptions describe "$subscription" \
+            --project="$project_id" \
+            --format='value(bigqueryConfig.table,bigqueryConfig.useTableSchema,bigqueryConfig.writeMetadata)')"
+          IFS=$'\t' read -r actual_table use_table_schema actual_metadata <<< "$actual"
+          [[ "$actual_table" == "$expected_table" ]] || {
+            printf 'Subscription %s targets %s, expected %s.\n' \
+              "$subscription" "$actual_table" "$expected_table" >&2
+            exit 1
+          }
+          [[ "${use_table_schema,,}" == "true" ]] || {
+            printf 'Subscription %s is not using table-schema delivery.\n' \
+              "$subscription" >&2
+            exit 1
+          }
+          [[ "${actual_metadata,,}" == "$expected_metadata" ]] || {
+            printf 'Subscription %s has an unexpected metadata setting.\n' \
+              "$subscription" >&2
+            exit 1
+          }
+        done < /workspace/subscriptions.tsv
 
 options:
   logging: CLOUD_LOGGING_ONLY

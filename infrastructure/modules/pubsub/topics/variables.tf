@@ -13,25 +13,6 @@ variable "topic_name" {
   }
 }
 
-variable "topic_schema" {
-  description = "Optional Pub/Sub schema supplied by the publisher contract."
-  type = object({
-    name       = string
-    type       = string
-    definition = string
-    encoding   = string
-  })
-  default = null
-
-  validation {
-    condition = var.topic_schema == null || (
-      contains(["AVRO", "PROTOCOL_BUFFER"], var.topic_schema.type)
-      && contains(["JSON", "BINARY"], var.topic_schema.encoding)
-    )
-    error_message = "topic_schema must use an Avro or Protocol Buffer schema and a supported encoding."
-  }
-}
-
 variable "dead_letter_topic_name" {
   description = "Optional topic for messages that exceed the configured delivery attempts."
   type        = string
